@@ -98,6 +98,7 @@ namespace uc {
             std::iter_difference_t<sr::iterator_t<V>>;
 
     private:
+        friend sentinel;
         using base_iterator = sr::iterator_t<V>;
         filter_view* parent_;
         base_iterator current_;
@@ -189,42 +190,28 @@ namespace uc {
             PP pred,
             Dir dir
         ) {
-            if constexpr (std::is_same_v<PP, skip_t>) {
-                auto [pos, flag] = uc::advance_while(
-                    std::move(first).base(),
-                    std::move(last).base(),
-                    std::move(pred),
-                    dir
-                );
-                return {
-                    iterator{ first.parent_, std::move(pos) },
-                    flag
-                };
-            }
-            else {
-                auto [pos, flag] = uc::advance_while(
-                    std::move(first).base(),
-                    std::move(last).base(),
-                    [&, pred = std::move(pred)]
-                    (std::iter_reference_t<base_iterator> e) {
-                        return (
-                            std::invoke(first.pred(), e) ?
-                                std::invoke(
-                                    pred,
-                                    std::forward<
-                                        std::iter_reference_t<base_iterator>
-                                    >(e)
-                                ) :
-                                true
-                        );
-                    },
-                    dir
-                );
-                return {
-                    iterator{ first.parent_, std::move(pos) },
-                    flag
-                };
-            }
+            auto [pos, flag] = uc::advance_while(
+                std::move(first).base(),
+                std::move(last).base(),
+                [&, pred = std::move(pred)]
+                (std::iter_reference_t<base_iterator> e) {
+                    return (
+                        std::invoke(first.pred(), e) ?
+                            std::invoke(
+                                pred,
+                                std::forward<
+                                    std::iter_reference_t<base_iterator>
+                                >(e)
+                            ) :
+                            true
+                    );
+                },
+                dir
+            );
+            return {
+                iterator{ first.parent_, std::move(pos) },
+                flag
+            };
         }
     };
 
@@ -233,6 +220,10 @@ namespace uc {
     private:
         using base_sentinel = sr::sentinel_t<V>;
         base_sentinel sen_;
+
+        static constexpr auto parent(const iterator& iter) noexcept {
+            return iter.parent_;
+        }
 
     public:
         constexpr sentinel() : sen_{} {}
@@ -250,6 +241,14 @@ namespace uc {
         constexpr friend bool
         operator==(const iterator& lhs, const sentinel& rhs) {
             return lhs.base() == rhs.base();
+        }
+
+        friend constexpr iterator
+        tag_invoke(tag_t<uc::next>, iterator iter, sentinel bound) {
+            return iterator{
+                parent(iter),
+                uc::next(std::move(iter).base(), std::move(bound).sen_)
+            };
         }
     };
 

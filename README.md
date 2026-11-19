@@ -24,14 +24,25 @@ Like other libraries, undercurrent brings performance improvements, but it is al
 
 ## The idea
 
-undercurrent exposes a single customizable function.
+undercurrent is built around two customizable functions.
 
-- **`uc::advance_while(first, last, pred, dir)`** 
+- **`uc::advance_while(first, last, pred, dir)`**
 
-This function iterates over the range `[first, last)`, starting from either `first` or `last`. It returns the first iterator `pos` for which `pred(*pos)` is false, together with a boolean value indicating whether every evaluation of `pred` was true. If `pred` holds for the entire range, the completion flag is `true` and `pos` is the far end of the traversal (`last` for forward, `first` for backward). The `dir` parameter controls which end the iteration starts from.
+  This function iterates over the range `[first, last)`, starting from either `first` or `last`. It returns the first iterator `pos` for which `pred(*pos)` is false, together with a boolean value indicating whether every evaluation of `pred` was true. If `pred` holds for the entire range, the completion flag is `true` and `pos` is the far end of the traversal (`last` for forward, `first` for backward). The `dir` parameter is an instance of a tag type (`uc::forward_tag` or `uc::backward_tag`) that is convertible to a boolean at compile time, and it controls which end the iteration starts from.
 
-It is a customization point object (CPO), and authors of iterators or sentinels who wish to extract more performance are expected to customize it using `tag_invoke`.
-The definition of `uc::advance_while` is as follows:
+- **`uc::next(iter, bound)`**
+
+  The same as `std::ranges::next(iter, bound)`: it returns the iterator `pos` such that `pos == bound`. Unlike `advance_while`, it has no predicate to evaluate, so iterators and sentinels can compute `pos` directly when they know a faster way than stepping through every element.
+
+Both are customization point objects (CPOs), and authors of iterators or sentinels who wish to extract more performance are expected to customize them using `tag_invoke`.
+
+### How the CPOs dispatch
+
+Each CPO does three things, in this order:
+
+1. **It checks its own requirements.** The requirements are part of the CPO, not of any customization. For example, `uc::next(iter, bound)` only accepts an `std::input_or_output_iterator` and a matching `std::sentinel_for`, and `uc::advance_while` only accepts arguments that satisfy `uc::advancable` and `uc::indirect_weak_predicate`. Arguments that don't meet them make the CPO non-invocable, whether or not a customization exists.
+2. **If the arguments have a `tag_invoke` customization, it calls that customization**, and checks at compile time that the customization returns the right type: `I` for `uc::next`, `uc::advance_while_result<I>` for `uc::advance_while`. A customization that returns anything else is a hard error.
+3. **Otherwise, it falls back to the default implementation.** The default is not a `tag_invoke` overload, so a customization never competes with it in overload resolution. Whenever a customization is viable, it wins, even if the default would be a better match (for instance, when the customization needs an implicit conversion).
 
 ```cpp
 export
@@ -42,49 +53,49 @@ struct advance_while_result{
 };
 
 struct advance_while_fn{
-    ...
-    template<...>
-    friend constexpr advance_while_result<I>
-    tag_invoke(advance_while_fn, I first, S last, P pred, Dir dir) {
-        if constexpr (std::is_same_v<P, skip_t>) {
-            // "skip": no predicate to evaluate. Advance to the far end.
-            if constexpr (dir) {
-                return {
-                    std::ranges::next(std::move(first), std::move(last)),
-                    true
-                };
-            }
-            else {
-                return { std::move(first), true };
-            }
+    template<typename I, typename S, typename P, typename Dir = forward_tag>
+    requires
+        advancable<I, S, Dir> &&
+        indirect_weak_predicate<P, I>
+    constexpr advance_while_result<I>
+    operator()(I first, S last, P pred, Dir dir = {}) const {
+        if constexpr (tag_invocable<advance_while_fn, I, S, P, Dir>) {
+            static_assert(/* the customization returns advance_while_result<I> */);
+            return uc::tag_invoke(*this, /* the arguments, moved */);
         }
-        else if constexpr (segmented_iterator<I> && std::is_same_v<I, S>) {
+        else {
+            return default_impl(/* the arguments, moved */);
+        }
+    }
+
+private:
+    template<typename I, typename S, typename P, typename Dir>
+    static constexpr advance_while_result<I>
+    default_impl(I first, S last, P pred, Dir dir) {
+        if constexpr (segmented_iterator<I> && std::is_same_v<I, S>) {
             // Specialized loop structure for segmented iterators.
             // Body omitted for brevity; see source/iterator/iteration.ixx.
             ...
         }
+        else if constexpr (dir) {
+            // forward iteration.
+            while(first != last) {
+                if (!std::invoke(pred, *first)) {
+                    return { std::move(first), false };
+                }
+                ++first;
+            }
+            return { std::move(first), true };
+        }
         else {
-            // The default loop structure.
-            if constexpr (dir) {
-                // forward iteration.
-                while(first != last) {
-                    if (!std::invoke(pred, *first)) {
-                        return { std::move(first), false };
-                    }
-                    ++first;
+            // backward iteration.
+            while(first != last) {
+                --last;
+                if (!std::invoke(pred, *last)) {
+                    return { std::move(last), false };
                 }
-                return { std::move(first), true };
             }
-            else {
-                // backward iteration.
-                while(first != last) {
-                    --last;
-                    if (!std::invoke(pred, *last)) {
-                        return { std::move(last), false };
-                    }
-                }
-                return { std::move(last), true };
-            }
+            return { std::move(last), true };
         }
     }
 };
@@ -92,39 +103,20 @@ export
 constexpr advance_while_fn advance_while{};
 ```
 
-`skip_t` is a predicate type that always returns true, but carries an additional meaning.
-Think of it as the caller sending the signal: "Compute the value of `pos` that satisfies `pos == last` (or `pos == first`) as quickly as possible."
-`dir` is an instance of a tag type (`uc::forward_tag` or `uc::backward_tag`) that is convertible to a boolean at compile time, and it controls the direction.
+`uc::next` follows the same pattern, and its default implementation is `std::ranges::advance(iter, bound)`.
+
+The CPOs can check only the syntactic requirements. Customizations must also keep the semantics: for example, a customized `uc::next(iter, bound)` must return the same position as stepping `iter` forward until it equals `bound`.
 
 Note: undercurrent now integrates `segmented_iterator` support.
 For more information on `segmented_iterator`, please see [Segmented Iterators and Hierarchical Algorithms](https://lafstern.org/matt/segmented.pdf).
 
-Some algorithms (`uc::find_if`, `uc::find_if_not`, `uc::for_each`, `uc::next`) internally use `uc::advance_while`.
-For example, `uc::next` is defined as follows:
-
-```cpp
-struct next_fn{
-    template<...>
-    I operator()(I cur, S bound) const {
-        return uc::advance_while(
-            std::move(cur),
-            std::move(bound),
-            skip,
-            forward_tag{}
-        ).pos;
-    }
-};
-export
-constexpr next_fn next{};
-```
-
-`uc::next` is basically the same as `std::ranges::next`, except that it is aware of our CPO.
+Some algorithms (`uc::find_if`, `uc::find_if_not`, `uc::for_each`) are built on `uc::advance_while`.
 
 Now, let's look at this from a broader perspective. We've made several algorithms (`uc::next`, `uc::find_if`, `uc::for_each`, etc.) CPO-aware. Their signatures are basically the same as the corresponding `std::ranges` algorithms. This means that authors of range adaptors can simply use these algorithms instead of the standard ones and be ready to benefit from customized logic.
 
 For example, `std::ranges::drop_while_view::begin` calls `std::ranges::find_if_not`, so hypothetically, if we just change that to `uc::find_if_not`, that's it (subject to the trade-off discussed in the *One drawback* section below). Or if `std::ranges::find_if_not` were aware of our CPO, we wouldn't need to change any code at all.
 
-The rest of the work falls to the iterator/sentinel authors, who tweak `uc::advance_while` appropriately.
+The rest of the work falls to the iterator/sentinel authors, who customize `uc::advance_while` (and `uc::next`, where useful) appropriately.
 See the source code for details on how to customize the CPO. Or, if you have any questions, please feel free to ask. Here, I'll walk through the `reverse_iterator` case as an example.
 
 ```cpp

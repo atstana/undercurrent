@@ -134,37 +134,36 @@ namespace uc {
             PP pred,
             forward_tag tag
         ) {
-            if constexpr (std::is_same_v<PP, skip_t>) {
-                auto pos = uc::find_if_not(
-                    std::move(first),
-                    std::move(last).base(),
-                    std::ref(*(last.pred_))
-                );
-                return { std::move(pos), true };
-            }
-            else {
-                bool tw_flag{ false };
-                auto [pos, flag] = uc::advance_while(
-                    std::move(first),
-                    std::move(last).base(),
-                    [&, pred = std::move(pred)]
-                    (std::iter_reference_t<base_iterator> e) {
-                        if (std::invoke(*(last.pred_), e)) {
-                            return std::invoke(
-                                pred,
-                                std::forward<
-                                    std::iter_reference_t<base_iterator>
-                                >(e)
-                            );
-                        }
-                        else {
-                            tw_flag = true;
-                            return false;
-                        }
+            bool tw_flag{ false };
+            auto [pos, flag] = uc::advance_while(
+                std::move(first),
+                std::move(last).base(),
+                [&, pred = std::move(pred)]
+                (std::iter_reference_t<base_iterator> e) {
+                    if (std::invoke(*(last.pred_), e)) {
+                        return std::invoke(
+                            pred,
+                            std::forward<
+                                std::iter_reference_t<base_iterator>
+                            >(e)
+                        );
                     }
-                );
-                return { std::move(pos), flag || tw_flag };
-            }
+                    else {
+                        tw_flag = true;
+                        return false;
+                    }
+                }
+            );
+            return { std::move(pos), flag || tw_flag };
+        }
+
+        friend constexpr base_iterator
+        tag_invoke(tag_t<uc::next>, base_iterator iter, sentinel bound) {
+            return uc::find_if_not(
+                std::move(iter),
+                std::move(bound).base(),
+                std::ref(*(bound.pred_))
+            );
         }
     };
 

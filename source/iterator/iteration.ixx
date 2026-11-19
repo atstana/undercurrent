@@ -16,37 +16,49 @@ import uc.tag_invoke;
 
 namespace uc {
     struct read_and_inc_fn{
-        template<typename I>
-        requires tag_invocable<read_and_inc_fn, I&>
-        constexpr tag_invoke_result_t<read_and_inc_fn, I&>
-        operator()(I& cur) const {
-            return uc::tag_invoke(*this, cur);
-        }
-
         template<std::input_iterator I>
-        friend constexpr std::iter_reference_t<I>
-        tag_invoke(read_and_inc_fn, I& cur) {
-            std::iter_reference_t<I> result{ *cur };
-            ++cur;
-            return result;
+        constexpr std::iter_reference_t<I>
+        operator()(I& cur) const {
+            if constexpr (tag_invocable<read_and_inc_fn, I&>) {
+                static_assert(
+                    std::same_as<
+                        tag_invoke_result_t<read_and_inc_fn, I&>,
+                        std::iter_reference_t<I>
+                    >,
+                    "tag_invoke(uc::read_and_inc, I&) must return "
+                    "std::iter_reference_t<I>"
+                );
+                return uc::tag_invoke(*this, cur);
+            }
+            else {
+                std::iter_reference_t<I> result{ *cur };
+                ++cur;
+                return result;
+            }
         }
     };
     export
     constexpr read_and_inc_fn read_and_inc{};
 
     struct dec_and_read_fn{
-        template<typename I>
-        requires tag_invocable<dec_and_read_fn, I&>
-        constexpr tag_invoke_result_t<dec_and_read_fn, I&>
-        operator()(I& cur) const {
-            return uc::tag_invoke(*this, cur);
-        }
-
         template<std::bidirectional_iterator I>
-        friend constexpr std::iter_reference_t<I>
-        tag_invoke(dec_and_read_fn, I& cur) {
-            --cur;
-            return *cur;
+        constexpr std::iter_reference_t<I>
+        operator()(I& cur) const {
+            if constexpr (tag_invocable<dec_and_read_fn, I&>) {
+                static_assert(
+                    std::same_as<
+                        tag_invoke_result_t<dec_and_read_fn, I&>,
+                        std::iter_reference_t<I>
+                    >,
+                    "tag_invoke(uc::dec_and_read, I&) must return "
+                    "std::iter_reference_t<I>"
+                );
+                return uc::tag_invoke(*this, cur);
+            }
+            else {
+                --cur;
+                return *cur;
+            }
         }
     };
     export
@@ -102,16 +114,6 @@ namespace uc {
         };
 
     export
-    struct skip_t {
-        template<typename... Ts>
-        constexpr bool operator()(Ts&&...) const noexcept {
-            return true;
-        }
-    };
-    export
-    constexpr skip_t skip{};
-
-    export
     template<typename I>
     struct advance_while_result{
         I pos;
@@ -126,41 +128,43 @@ namespace uc {
 
     struct advance_while_fn{
         template<typename I, typename S, typename P, typename Dir = forward_tag>
-        requires tag_invocable<advance_while_fn, I, S, P, Dir>
-        constexpr tag_invoke_result_t<advance_while_fn, I, S, P, Dir>
-        operator()(I&& first, S&& last, P&& pred, Dir&& dir = {}) const {
-            return uc::tag_invoke(
-                *this,
-                std::forward<I>(first),
-                std::forward<S>(last),
-                std::forward<P>(pred),
-                std::forward<Dir>(dir)
-            );
+        requires
+            advancable<I, S, Dir> &&
+            indirect_weak_predicate<P, I>
+        constexpr advance_while_result<I>
+        operator()(I first, S last, P pred, Dir dir = {}) const {
+            if constexpr (tag_invocable<advance_while_fn, I, S, P, Dir>) {
+                static_assert(
+                    std::same_as<
+                        tag_invoke_result_t<advance_while_fn, I, S, P, Dir>,
+                        advance_while_result<I>
+                    >,
+                    "tag_invoke(uc::advance_while, I, S, P, Dir) must return "
+                    "uc::advance_while_result<I>"
+                );
+                return uc::tag_invoke(
+                    *this,
+                    std::move(first),
+                    std::move(last),
+                    std::move(pred),
+                    std::move(dir)
+                );
+            }
+            else {
+                return default_impl(
+                    std::move(first),
+                    std::move(last),
+                    std::move(pred),
+                    std::move(dir)
+                );
+            }
         }
 
-        template<
-            std::input_iterator I,
-            std::sentinel_for<I> S,
-            indirect_weak_predicate<I> P,
-            direction_tag Dir
-        >
-        requires advancable<I, S, Dir>
-        friend constexpr advance_while_result<I>
-        tag_invoke(advance_while_fn, I first, S last, P pred, Dir dir) {
-            if constexpr (std::is_same_v<P, skip_t>) {
-                if constexpr (dir) {
-                    return {
-                        std::ranges::next(
-                            std::move(first), std::move(last)
-                        ),
-                        true
-                    };
-                }
-                else {
-                    return { std::move(first), true };
-                }
-            }
-            else if constexpr (segmented_iterator<I> && std::is_same_v<I, S>) {
+    private:
+        template<typename I, typename S, typename P, typename Dir>
+        static constexpr advance_while_result<I>
+        default_impl(I first, S last, P pred, Dir dir) {
+            if constexpr (segmented_iterator<I> && std::is_same_v<I, S>) {
                 using tr = segmented_iterator_traits<I>;
                 if constexpr (dir) {
                     auto cur_seg = tr::segment(first);
@@ -292,14 +296,23 @@ namespace uc {
     export
     constexpr advance_while_fn advance_while{};
 
-    struct next_fn{
-        template<std::input_iterator I, std::sentinel_for<I> S>
-        constexpr I operator()(I cur, S bound) const {
-            return uc::advance_while(
-                std::move(cur),
-                std::move(bound),
-                skip
-            ).pos;
+    struct next_fn {
+        template<std::input_or_output_iterator I, std::sentinel_for<I> S>
+        constexpr I
+        operator()(I iter, S bound) const {
+            if constexpr (tag_invocable<next_fn, I, S>) {
+                static_assert(
+                    std::same_as<
+                        tag_invoke_result_t<next_fn, I, S>,
+                        std::decay_t<I>
+                    >,
+                    "tag_invoke(uc::next, I, S) must return I"
+                );
+                return uc::tag_invoke(*this, std::move(iter), std::move(bound));
+            }
+            else {
+                return std::ranges::next(std::move(iter), std::move(bound));
+            }
         }
     };
     export

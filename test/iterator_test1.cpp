@@ -109,11 +109,6 @@ static_assert(!std::is_constructible_v<
     uc::reverse_iterator<int*>, uc::reverse_iterator<const int*>
 >);
 
-// skip_t accepts any arguments, including class types.
-static_assert(std::invocable<uc::skip_t, std::string&>);
-static_assert(std::invocable<uc::skip_t, std::string&&>);
-static_assert(uc::skip(1, 2));
-
 // next is usable in constant expressions.
 constexpr int next_in_constexpr() {
     int a[]{ 1, 2, 3 };
@@ -125,6 +120,80 @@ constexpr int next_in_constexpr() {
     return (e == a + 3 && ce.base() == a + 3) ? *(e - 1) : -1;
 }
 static_assert(next_in_constexpr() == 3);
+
+// CPOs check their own requirements instead of deferring to customizations.
+static_assert(std::invocable<decltype(uc::next), int*&, int* const&>);
+static_assert(std::same_as<
+    std::invoke_result_t<decltype(uc::next), int*&, int* const&>, int*
+>);
+static_assert(!std::invocable<decltype(uc::next), int, int>);
+static_assert(!std::invocable<decltype(uc::next), int*, long*>);
+static_assert(!std::invocable<decltype(uc::advance_while), int*, int*, int>);
+static_assert(std::invocable<
+    decltype(uc::advance_while), list_it, list_it, bool(*)(int), uc::backward_tag
+>);
+static_assert(!std::invocable<
+    decltype(uc::advance_while), flist_it, flist_it, bool(*)(int), uc::backward_tag
+>);
+static_assert(!std::invocable<decltype(uc::read_and_inc), int* const&>);
+static_assert(!std::invocable<decltype(uc::dec_and_read), flist_it&>);
+
+namespace cpo_test {
+    // Customizes next for a bound of its own type only. Calling uc::next with
+    // a sentinel that merely converts to the iterator must still reach the
+    // customization rather than the default implementation.
+    struct next_counting_iter {
+        using value_type = int;
+        using difference_type = std::ptrdiff_t;
+
+        int* p = nullptr;
+        static inline int next_calls = 0;
+
+        int& operator*() const { return *p; }
+        next_counting_iter& operator++() { ++p; return *this; }
+        next_counting_iter operator++(int) { auto t = *this; ++p; return t; }
+        bool operator==(const next_counting_iter&) const = default;
+
+        friend next_counting_iter
+        tag_invoke(uc::tag_t<uc::next>, next_counting_iter, next_counting_iter bound) {
+            ++next_calls;
+            return bound;
+        }
+    };
+
+    struct converting_sentinel {
+        int* p = nullptr;
+
+        operator next_counting_iter() const { return { p }; }
+        friend bool
+        operator==(const next_counting_iter& i, const converting_sentinel& s) {
+            return i.p == s.p;
+        }
+    };
+    static_assert(std::input_iterator<next_counting_iter>);
+    static_assert(std::sentinel_for<converting_sentinel, next_counting_iter>);
+
+    bool is_small(int i) { return i < 3; }
+}
+
+TEST_CASE("CPO dispatch") {
+    int arr[]{ 1, 2, 3, 4 };
+    int* a = arr;
+
+    SECTION("customization wins even when the default would match better") {
+        using namespace cpo_test;
+        next_counting_iter::next_calls = 0;
+        auto e = uc::next(next_counting_iter{ a }, converting_sentinel{ a + 4 });
+        CHECK(e.p == a + 4);
+        CHECK(next_counting_iter::next_calls == 1);
+    }
+
+    SECTION("functions decay to function pointers as predicates") {
+        auto [pos, flag] = uc::advance_while(a, a + 4, cpo_test::is_small);
+        CHECK(pos == a + 2);
+        CHECK(!flag);
+    }
+}
 
 TEST_CASE("basic_const_iterator") {
     int arr[]{ 10, 20, 30, 40 };
@@ -175,7 +244,7 @@ TEST_CASE("basic_const_iterator") {
         CHECK(tracked_iter::iter_move_calls == 1);
     }
 
-    SECTION("next and find_if go through advance_while") {
+    SECTION("next and find_if forward to the base iterator") {
         bci first{ a + 0 }, last{ a + 4 };
         CHECK(uc::next(first, last) == last);
         auto pos = uc::find_if(first, last, [](int i) { return i == 30; });

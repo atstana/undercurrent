@@ -104,6 +104,7 @@ namespace uc {
     class transform_view<V, F>::iterator {
     private:
         friend iterator<!B>;
+        friend sentinel<B>;
         using parent_type = maybe_const_t<B, transform_view<V, F>>;
         using base_view = maybe_const_t<B, V>;
         using base_iterator = sr::iterator_t<base_view>;
@@ -292,41 +293,27 @@ namespace uc {
             P pred,
             Dir dir
         ) {
-            if constexpr (std::is_same_v<P, skip_t>) {
-                auto [pos, flag] = uc::advance_while(
-                    std::move(first).base(),
-                    std::move(last).base(),
-                    std::move(pred),
-                    dir
-                );
-                return {
-                    iterator{ first.parent_, std::move(pos) },
-                    flag
-                };
-            }
-            else {
-                auto [pos, flag] = uc::advance_while(
-                    std::move(first).base(),
-                    std::move(last).base(),
-                    [&, pred = std::move(pred)]
-                    (std::iter_reference_t<base_iterator> e) {
-                        return std::invoke(
-                            pred,
-                            std::invoke(
-                                first.fun(),
-                                std::forward<
-                                    std::iter_reference_t<base_iterator>
-                                >(e)
-                            )
-                        );
-                    },
-                    dir
-                );
-                return {
-                    iterator{ first.parent_, std::move(pos) },
-                    flag
-                };
-            }
+            auto [pos, flag] = uc::advance_while(
+                std::move(first).base(),
+                std::move(last).base(),
+                [&, pred = std::move(pred)]
+                (std::iter_reference_t<base_iterator> e) {
+                    return std::invoke(
+                        pred,
+                        std::invoke(
+                            first.fun(),
+                            std::forward<
+                                std::iter_reference_t<base_iterator>
+                            >(e)
+                        )
+                    );
+                },
+                dir
+            );
+            return {
+                iterator{ first.parent_, std::move(pos) },
+                flag
+            };
         }
     };
 
@@ -345,6 +332,10 @@ namespace uc {
         using difference_type = std::iter_difference_t<base_iterator>;
 
         base_sentinel sen_;
+
+        static constexpr auto parent(const iterator<B>& iter) noexcept {
+            return iter.parent_;
+        }
 
     public:
         constexpr sentinel() : sen_{} {}
@@ -370,6 +361,14 @@ namespace uc {
             requires { { lhs.sen_ - rhs.base() } -> std::same_as<difference_type>; }
         {
             return lhs.sen_ - rhs.base();
+        }
+
+        friend constexpr iterator<B>
+        tag_invoke(tag_t<uc::next>, iterator<B> iter, sentinel bound) {
+            return iterator<B>{
+                parent(iter),
+                uc::next(std::move(iter).base(), std::move(bound).sen_)
+            };
         }
     };
 
