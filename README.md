@@ -209,17 +209,33 @@ This example represents a worst-case scenario (yielding roughly a 2x penalty in 
 On the other hand, if the next surviving element is nearby, for instance, with `v = {2, 1, 0, 0, 0}` and searching for `2`, the adjustment steps exactly once, keeping the overhead minimal.
 In either case, the result remains correct and the time complexity stays `O(n)`; only the constant factor is affected.
 
-This issue arises only when the adaptor chain takes a form like `filter | ... | reverse` and is used with algorithms requiring early exit, such as `find`. It does not occur with algorithms like `for_each` or `next`.
-While we could mitigate this by avoiding `advance_while` within `find`-family algorithms, doing so would forfeit significant optimization opportunities for typical use cases.
+This issue arises when both of the following conditions hold:
+
+1. A `filter`/`join` (any adaptor whose increment isn't `O(1)`) sits *below* a `reverse` in the chain (e.g. `v | filter(pred) | reverse`).
+2. A predicate stops the traversal before it reaches the end of the reversed range.
+
+There are two ways to meet the second condition. One is an algorithm that exits early, such as `find_if` in the example above. The other is a `take_while` sitting *above* the `reverse`. `take_while` composes its own predicate into the one passed to `advance_while`, so from `reverse_iterator`'s point of view, stopping at the end of a `take_while` looks the same as an early exit. In that case, even `for_each` and `next` pay the penalty:
+
+```cpp
+auto gt0 = [](int i){ return 0 < i; };
+auto ne7 = [](int i){ return i != 7; };
+std::vector<int> v{ 7, 0, 0, 0, 0 };
+auto r = v | uc::filter(gt0) | uc::reverse | uc::take_while(ne7);
+uc::for_each(r.begin(), r.end(), do_something);
+```
+
+Here, `take_while` stops at `7`, and the adjustment then searches for the next element satisfying `gt0`, all the way back to `v.end()`.
+
+While we could mitigate this by avoiding `advance_while` within `find`-family algorithms and `take_while`, doing so would forfeit significant optimization opportunities for typical use cases.
 Based on this analysis, we classify the algorithms in undercurrent as follows:
 
 **Tier 1 — (`for_each`, `next`).**
-These are the parts `std` could adopt with no such downside.
+These never stop early by themselves, so the problem above can occur only when a `take_while` sits above the `reverse` (e.g. `v | filter(pred1) | reverse | take_while(pred2)`). For any other chain, `std` could adopt these with no such downside.
 
 **Tier 2 — (`find_if`, `find_if_not`, and therefore `filter_view::begin` / `drop_while_view::begin`).**
-These are faster with typical chains, but the problem above can occur when a `filter`/`join` (any adaptor whose increment isn't `O(1)`) sits *below* a `reverse` in the chain (e.g. `v | filter(pred) | reverse`).
+These are faster with typical chains, but they can stop early by themselves, so the problem above can occur whenever a `filter`/`join` sits below a `reverse`, with or without a `take_while`.
 
-We decided to continue using `advance_while` for `find`-family algorithms in undercurrent, but if you intend to adopt this design, you should carefully consider the trade-offs.
+We decided to continue using `advance_while` for `find`-family algorithms and `take_while` in undercurrent, but if you intend to adopt this design, you should carefully consider the trade-offs.
 
 ## Measurements
 
