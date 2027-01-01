@@ -299,7 +299,10 @@ namespace uc {
             );
         }
 
+        // `first` is deduced so that it never binds through an implicit
+        // conversion from iterator<!B>, which would change the result type.
         template<
+            std::same_as<iterator> It,
             indirect_weak_predicate<inner_iterator> P,
             direction_tag Dir
         >
@@ -311,105 +314,95 @@ namespace uc {
         friend constexpr advance_while_result<iterator>
         tag_invoke(
             tag_t<uc::advance_while>,
-            iterator first,
+            It first,
             iterator last,
             P pred,
             Dir dir
         ) {
-            if constexpr (std::is_same_v<P, skip_t>) {
-                if constexpr (dir) {
-                    return { std::move(last), true };
+            if constexpr (dir) {
+                auto outer_pred = [&](inner_range ir) {
+                    auto [pos_inner, flag_inner] = uc::advance_while(
+                        sr::begin(ir), sr::end(ir),
+                        pred, dir
+                    );
+                    first.inner_ = std::move(pos_inner);
+                    return flag_inner;
+                };
+
+                if (first.outer_ != last.outer_) {
+                    auto [pos_inner, flag_inner] = uc::advance_while(
+                        first.inner_, sr::end(*first.outer_),
+                        std::ref(pred), dir
+                    );
+                    if (!flag_inner) {
+                        first.inner_ = std::move(pos_inner);
+                        return { std::move(first), false };
+                    }
+
+                    ++first.outer_;
+                    auto [pos_outer, flag_outer] = uc::advance_while(
+                        first.outer_, last.outer_,
+                        outer_pred, dir
+                    );
+                    first.outer_ = std::move(pos_outer);
+                    if (!flag_outer) {
+                        return { std::move(first), false };
+                    }
+
+                    if (first.is_past_the_end()) {
+                        first.inner_ = inner_iterator{};
+                    }
+                    else {
+                        first.inner_ = sr::begin(*first.outer_);
+                    }
                 }
-                else {
-                    return { std::move(first), true };
-                }
+                auto [pos_inner, flag_inner] = uc::advance_while(
+                    first.inner_, last.inner_,
+                    std::move(pred), dir
+                );
+                first.inner_ = std::move(pos_inner);
+                return { std::move(first), flag_inner };
             }
             else {
-                if constexpr (dir) {
-                    auto outer_pred = [&](inner_range ir) {
-                        auto [pos_inner, flag_inner] = uc::advance_while(
-                            sr::begin(ir), sr::end(ir),
-                            pred, dir
-                        );
-                        first.inner_ = std::move(pos_inner);
-                        return flag_inner;
-                    };
+                auto outer_pred = [&](inner_range ir) {
+                    auto [pos_inner, flag_inner] = uc::advance_while(
+                        sr::begin(ir), sr::end(ir),
+                        pred, dir
+                    );
+                    last.inner_ = std::move(pos_inner);
+                    return flag_inner;
+                };
 
-                    if (first.outer_ != last.outer_) {
+                if (first.outer_ != last.outer_) {
+                    if (!last.is_past_the_end()) {
                         auto [pos_inner, flag_inner] = uc::advance_while(
-                            first.inner_, sr::end(*first.outer_),
+                            sr::begin(*last.outer_), last.inner_,
                             std::ref(pred), dir
                         );
                         if (!flag_inner) {
-                            first.inner_ = std::move(pos_inner);
-                            return { std::move(first), false };
-                        }
-
-                        ++first.outer_;
-                        auto [pos_outer, flag_outer] = uc::advance_while(
-                            first.outer_, last.outer_,
-                            outer_pred, dir
-                        );
-                        first.outer_ = std::move(pos_outer);
-                        if (!flag_outer) {
-                            return { std::move(first), false };
-                        }
-
-                        if (first.is_past_the_end()) {
-                            first.inner_ = inner_iterator{};
-                        }
-                        else {
-                            first.inner_ = sr::begin(*first.outer_);
-                        }
-                    }
-                    auto [pos_inner, flag_inner] = uc::advance_while(
-                        first.inner_, last.inner_,
-                        std::move(pred), dir
-                    );
-                    first.inner_ = std::move(pos_inner);
-                    return { std::move(first), flag_inner };
-                }
-                else {
-                    auto outer_pred = [&](inner_range ir) {
-                        auto [pos_inner, flag_inner] = uc::advance_while(
-                            sr::begin(ir), sr::end(ir),
-                            pred, dir
-                        );
-                        last.inner_ = std::move(pos_inner);
-                        return flag_inner;
-                    };
-
-                    if (first.outer_ != last.outer_) {
-                        if (!last.is_past_the_end()) {
-                            auto [pos_inner, flag_inner] = uc::advance_while(
-                                sr::begin(*last.outer_), last.inner_,
-                                std::ref(pred), dir
-                            );
-                            if (!flag_inner) {
-                                last.inner_ = std::move(pos_inner);
-                                return { std::move(last), false };
-                            }
-                        }
-
-                        auto [pos_outer, flag_outer] = uc::advance_while(
-                            sr::next(first.outer_), last.outer_,
-                            outer_pred, dir
-                        );
-                        last.outer_ = std::move(pos_outer);
-                        if (!flag_outer) {
+                            last.inner_ = std::move(pos_inner);
                             return { std::move(last), false };
                         }
-
-                        last.outer_ = first.outer_;
-                        last.inner_ = sr::end(*first.outer_);
                     }
-                    auto [pos_inner, flag_inner] = uc::advance_while(
-                        first.inner_, last.inner_,
-                        std::move(pred), dir
+
+                    auto [pos_outer, flag_outer] = uc::advance_while(
+                        sr::next(first.outer_), last.outer_,
+                        outer_pred, dir
                     );
-                    last.inner_ = std::move(pos_inner);
-                    return { std::move(last), flag_inner };
+                    last.outer_ = std::move(pos_outer);
+                    if (!flag_outer) {
+                        return { std::move(last), false };
+                    }
+
+                    last.outer_ = first.outer_;
+                    last.inner_ = sr::end(*first.outer_);
                 }
+                auto [pos_inner, flag_inner] = uc::advance_while(
+                    first.inner_, last.inner_,
+                    std::move(pred), dir
+                );
+                last.inner_ = std::move(pos_inner);
+                return { std::move(last), flag_inner };
             }
         }
     };
@@ -478,79 +471,86 @@ namespace uc {
             return outer(lhs) == rhs.sen_;
         }
 
-        template<indirect_weak_predicate<inner_iterator> P>
+        // `first` / `iter` are deduced so that they never bind through an
+        // implicit conversion from iterator<!B>, which would change the
+        // result type.
+        template<
+            std::same_as<iterator<B>> It,
+            indirect_weak_predicate<inner_iterator> P
+        >
         friend constexpr advance_while_result<iterator<B>>
         tag_invoke(
             tag_t<uc::advance_while>,
-            iterator<B> first,
+            It first,
             sentinel last,
             P pred,
             forward_tag tag
         ) {
-            if constexpr (std::is_same_v<P, skip_t>) {
-                outer(first) = uc::next(outer(first), last.sen_);
+            auto outer_pred = [&](inner_range ir) {
+                auto&& ir_cached = [&]()
+                    -> decltype(auto)
+                {
+                    if constexpr (!std::is_reference_v<inner_range>) {
+                        return inner_storage(first).emplace(std::move(ir));
+                    }
+                    else {
+                        return ir;
+                    }
+                }();
+
+                auto [pos_inner, flag_inner] = uc::advance_while(
+                    sr::begin(ir_cached), sr::end(ir_cached),
+                    pred
+                );
+                inner(first) = std::move(pos_inner);
+                return flag_inner;
+            };
+
+            if (outer(first) != last.sen_) {
+                auto&& ir = [&]()
+                    -> decltype(auto)
+                {
+                    if constexpr (!std::is_reference_v<inner_range>) {
+                        return *inner_storage(first);
+                    }
+                    else {
+                        return *outer(first);
+                    }
+                }();
+                auto [pos_inner, flag_inner] = uc::advance_while(
+                    inner(first), sr::end(ir),
+                    std::ref(pred)
+                );
+                if (!flag_inner) {
+                    inner(first) = std::move(pos_inner);
+                    return { std::move(first), false };
+                }
+
+                ++outer(first);
+                auto [pos_outer, flag_outer] = uc::advance_while(
+                    outer(first), last.sen_,
+                    outer_pred 
+                );
+                outer(first) = std::move(pos_outer);
+                if (!flag_outer) {
+                    return { std::move(first), false };
+                }
+
                 if constexpr (std::is_reference_v<inner_range>) {
                     inner(first) = inner_iterator{};
                 }
-                return { std::move(first), true };
             }
-            else {
-                auto outer_pred = [&](inner_range ir) {
-                    auto&& ir_cached = [&]()
-                        -> decltype(auto)
-                    {
-                        if constexpr (!std::is_reference_v<inner_range>) {
-                            return inner_storage(first).emplace(std::move(ir));
-                        }
-                        else {
-                            return ir;
-                        }
-                    }();
+            return { std::move(first), true };
+        }
 
-                    auto [pos_inner, flag_inner] = uc::advance_while(
-                        sr::begin(ir_cached), sr::end(ir_cached),
-                        pred
-                    );
-                    inner(first) = std::move(pos_inner);
-                    return flag_inner;
-                };
-
-                if (outer(first) != last.sen_) {
-                    auto&& ir = [&]()
-                        -> decltype(auto)
-                    {
-                        if constexpr (!std::is_reference_v<inner_range>) {
-                            return *inner_storage(first);
-                        }
-                        else {
-                            return *outer(first);
-                        }
-                    }();
-                    auto [pos_inner, flag_inner] = uc::advance_while(
-                        inner(first), sr::end(ir),
-                        std::ref(pred)
-                    );
-                    if (!flag_inner) {
-                        inner(first) = std::move(pos_inner);
-                        return { std::move(first), false };
-                    }
-
-                    ++outer(first);
-                    auto [pos_outer, flag_outer] = uc::advance_while(
-                        outer(first), last.sen_,
-                        outer_pred 
-                    );
-                    outer(first) = std::move(pos_outer);
-                    if (!flag_outer) {
-                        return { std::move(first), false };
-                    }
-
-                    if constexpr (std::is_reference_v<inner_range>) {
-                        inner(first) = inner_iterator{};
-                    }
-                }
-                return { std::move(first), true };
+        template<std::same_as<iterator<B>> It>
+        friend constexpr iterator<B>
+        tag_invoke(tag_t<uc::next>, It iter, sentinel bound) {
+            outer(iter) = uc::next(std::move(outer(iter)), std::move(bound).sen_);
+            if constexpr (std::is_reference_v<inner_range>) {
+                inner(iter) = inner_iterator{};
             }
+            return iter;
         }
     };
 

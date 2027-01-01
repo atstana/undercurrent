@@ -104,6 +104,7 @@ namespace uc {
     class transform_view<V, F>::iterator {
     private:
         friend iterator<!B>;
+        friend sentinel<B>;
         using parent_type = maybe_const_t<B, transform_view<V, F>>;
         using base_view = maybe_const_t<B, V>;
         using base_iterator = sr::iterator_t<base_view>;
@@ -274,7 +275,10 @@ namespace uc {
             return std::invoke(cur.fun(), uc::dec_and_read(cur.current_));
         }
 
+        // `first` is deduced so that it never binds through an implicit
+        // conversion from iterator<!B>, which would change the result type.
         template<
+            std::same_as<iterator> It,
             std::sentinel_for<iterator> S,
             indirect_weak_predicate<iterator> P,
             direction_tag Dir
@@ -287,46 +291,32 @@ namespace uc {
         friend constexpr advance_while_result<iterator>
         tag_invoke(
             tag_t<uc::advance_while>,
-            iterator first,
+            It first,
             S last,
             P pred,
             Dir dir
         ) {
-            if constexpr (std::is_same_v<P, skip_t>) {
-                auto [pos, flag] = uc::advance_while(
-                    std::move(first).base(),
-                    std::move(last).base(),
-                    std::move(pred),
-                    dir
-                );
-                return {
-                    iterator{ first.parent_, std::move(pos) },
-                    flag
-                };
-            }
-            else {
-                auto [pos, flag] = uc::advance_while(
-                    std::move(first).base(),
-                    std::move(last).base(),
-                    [&, pred = std::move(pred)]
-                    (std::iter_reference_t<base_iterator> e) {
-                        return std::invoke(
-                            pred,
-                            std::invoke(
-                                first.fun(),
-                                std::forward<
-                                    std::iter_reference_t<base_iterator>
-                                >(e)
-                            )
-                        );
-                    },
-                    dir
-                );
-                return {
-                    iterator{ first.parent_, std::move(pos) },
-                    flag
-                };
-            }
+            auto [pos, flag] = uc::advance_while(
+                std::move(first).base(),
+                std::move(last).base(),
+                [&, pred = std::move(pred)]
+                (std::iter_reference_t<base_iterator> e) {
+                    return std::invoke(
+                        pred,
+                        std::invoke(
+                            first.fun(),
+                            std::forward<
+                                std::iter_reference_t<base_iterator>
+                            >(e)
+                        )
+                    );
+                },
+                dir
+            );
+            return {
+                iterator{ first.parent_, std::move(pos) },
+                flag
+            };
         }
     };
 
@@ -345,6 +335,10 @@ namespace uc {
         using difference_type = std::iter_difference_t<base_iterator>;
 
         base_sentinel sen_;
+
+        static constexpr auto parent(const iterator<B>& iter) noexcept {
+            return iter.parent_;
+        }
 
     public:
         constexpr sentinel() : sen_{} {}
@@ -370,6 +364,17 @@ namespace uc {
             requires { { lhs.sen_ - rhs.base() } -> std::same_as<difference_type>; }
         {
             return lhs.sen_ - rhs.base();
+        }
+
+        // `iter` is deduced so that it never binds through an implicit
+        // conversion from iterator<!B>, which would change the result type.
+        template<std::same_as<iterator<B>> It>
+        friend constexpr iterator<B>
+        tag_invoke(tag_t<uc::next>, It iter, sentinel bound) {
+            return iterator<B>{
+                parent(iter),
+                uc::next(std::move(iter).base(), std::move(bound).sen_)
+            };
         }
     };
 

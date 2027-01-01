@@ -3,6 +3,7 @@
 // (See accompanying file LICENSE or copy at https://www.boost.org/LICENSE_1_0.txt)
 
 module;
+#include <concepts>
 #include <functional>
 #include <iterator>
 #include <ranges>
@@ -98,6 +99,7 @@ namespace uc {
             std::iter_difference_t<sr::iterator_t<V>>;
 
     private:
+        friend sentinel;
         using base_iterator = sr::iterator_t<V>;
         filter_view* parent_;
         base_iterator current_;
@@ -171,7 +173,10 @@ namespace uc {
             return result;
         }
 
+        // `first` is deduced so that it never binds through an implicit
+        // conversion, which would change the result type.
         template<
+            std::same_as<iterator> It,
             std::sentinel_for<iterator> S,
             indirect_weak_predicate<base_iterator> PP,
             direction_tag Dir
@@ -184,47 +189,33 @@ namespace uc {
         friend constexpr advance_while_result<iterator>
         tag_invoke(
             tag_t<uc::advance_while>,
-            iterator first,
+            It first,
             S last,
             PP pred,
             Dir dir
         ) {
-            if constexpr (std::is_same_v<PP, skip_t>) {
-                auto [pos, flag] = uc::advance_while(
-                    std::move(first).base(),
-                    std::move(last).base(),
-                    std::move(pred),
-                    dir
-                );
-                return {
-                    iterator{ first.parent_, std::move(pos) },
-                    flag
-                };
-            }
-            else {
-                auto [pos, flag] = uc::advance_while(
-                    std::move(first).base(),
-                    std::move(last).base(),
-                    [&, pred = std::move(pred)]
-                    (std::iter_reference_t<base_iterator> e) {
-                        return (
-                            std::invoke(first.pred(), e) ?
-                                std::invoke(
-                                    pred,
-                                    std::forward<
-                                        std::iter_reference_t<base_iterator>
-                                    >(e)
-                                ) :
-                                true
-                        );
-                    },
-                    dir
-                );
-                return {
-                    iterator{ first.parent_, std::move(pos) },
-                    flag
-                };
-            }
+            auto [pos, flag] = uc::advance_while(
+                std::move(first).base(),
+                std::move(last).base(),
+                [&, pred = std::move(pred)]
+                (std::iter_reference_t<base_iterator> e) {
+                    return (
+                        std::invoke(first.pred(), e) ?
+                            std::invoke(
+                                pred,
+                                std::forward<
+                                    std::iter_reference_t<base_iterator>
+                                >(e)
+                            ) :
+                            true
+                    );
+                },
+                dir
+            );
+            return {
+                iterator{ first.parent_, std::move(pos) },
+                flag
+            };
         }
     };
 
@@ -233,6 +224,10 @@ namespace uc {
     private:
         using base_sentinel = sr::sentinel_t<V>;
         base_sentinel sen_;
+
+        static constexpr auto parent(const iterator& iter) noexcept {
+            return iter.parent_;
+        }
 
     public:
         constexpr sentinel() : sen_{} {}
@@ -250,6 +245,17 @@ namespace uc {
         constexpr friend bool
         operator==(const iterator& lhs, const sentinel& rhs) {
             return lhs.base() == rhs.base();
+        }
+
+        // `iter` is deduced so that it never binds through an implicit
+        // conversion, which would change the result type.
+        template<std::same_as<iterator> It>
+        friend constexpr iterator
+        tag_invoke(tag_t<uc::next>, It iter, sentinel bound) {
+            return iterator{
+                parent(iter),
+                uc::next(std::move(iter).base(), std::move(bound).sen_)
+            };
         }
     };
 

@@ -3,6 +3,7 @@
 // (See accompanying file LICENSE or copy at https://www.boost.org/LICENSE_1_0.txt)
 
 module;
+#include <concepts>
 #include <functional>
 #include <iterator>
 #include <ranges>
@@ -125,46 +126,52 @@ namespace uc {
             return ((lhs == rhs.base()) || !std::invoke(*(rhs.pred_), *lhs));
         }
 
-        template<indirect_weak_predicate<base_iterator> PP>
+        // `first` / `iter` are deduced so that they never bind through an
+        // implicit conversion (e.g. from iterator_t<V> to
+        // iterator_t<const V>), which would change the result type.
+        template<
+            std::same_as<base_iterator> It,
+            indirect_weak_predicate<base_iterator> PP
+        >
         friend constexpr advance_while_result<base_iterator>
         tag_invoke(
             tag_t<uc::advance_while>,
-            base_iterator first,
+            It first,
             sentinel last,
             PP pred,
             forward_tag tag
         ) {
-            if constexpr (std::is_same_v<PP, skip_t>) {
-                auto pos = uc::find_if_not(
-                    std::move(first),
-                    std::move(last).base(),
-                    std::ref(*(last.pred_))
-                );
-                return { std::move(pos), true };
-            }
-            else {
-                bool tw_flag{ false };
-                auto [pos, flag] = uc::advance_while(
-                    std::move(first),
-                    std::move(last).base(),
-                    [&, pred = std::move(pred)]
-                    (std::iter_reference_t<base_iterator> e) {
-                        if (std::invoke(*(last.pred_), e)) {
-                            return std::invoke(
-                                pred,
-                                std::forward<
-                                    std::iter_reference_t<base_iterator>
-                                >(e)
-                            );
-                        }
-                        else {
-                            tw_flag = true;
-                            return false;
-                        }
+            bool tw_flag{ false };
+            auto [pos, flag] = uc::advance_while(
+                std::move(first),
+                std::move(last).base(),
+                [&, pred = std::move(pred)]
+                (std::iter_reference_t<base_iterator> e) {
+                    if (std::invoke(*(last.pred_), e)) {
+                        return std::invoke(
+                            pred,
+                            std::forward<
+                                std::iter_reference_t<base_iterator>
+                            >(e)
+                        );
                     }
-                );
-                return { std::move(pos), flag || tw_flag };
-            }
+                    else {
+                        tw_flag = true;
+                        return false;
+                    }
+                }
+            );
+            return { std::move(pos), flag || tw_flag };
+        }
+
+        template<std::same_as<base_iterator> It>
+        friend constexpr base_iterator
+        tag_invoke(tag_t<uc::next>, It iter, sentinel bound) {
+            return uc::find_if_not(
+                std::move(iter),
+                std::move(bound).base(),
+                std::ref(*(bound.pred_))
+            );
         }
     };
 

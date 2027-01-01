@@ -162,14 +162,18 @@ namespace uc {
             return uc::read_and_inc(cur.current_);
         }
 
+        // `first` is deduced so that it never binds through an implicit
+        // conversion (e.g. reverse_iterator<int*> to
+        // reverse_iterator<const int*>), which would change the result type.
         template<
+            std::same_as<reverse_iterator> It,
             indirect_weak_predicate<I> P,
             direction_tag Dir
         >
         friend constexpr advance_while_result<reverse_iterator>
         tag_invoke(
             tag_t<uc::advance_while>,
-            reverse_iterator first,
+            It first,
             reverse_iterator last,
             P pred,
             Dir dir
