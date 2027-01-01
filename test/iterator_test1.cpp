@@ -250,6 +250,20 @@ TEST_CASE("basic_const_iterator") {
         auto pos = uc::find_if(first, last, [](int i) { return i == 30; });
         CHECK(pos.base() == a + 2);
     }
+
+    SECTION("advance_while and next with a sentinel of another constness") {
+        bci first{ a + 0 };
+        uc::basic_const_iterator<const int*> last{ a + 4 };
+        auto [pos, flag] = uc::advance_while(
+            first, last, [](int i) { return i < 30; }
+        );
+        static_assert(std::same_as<decltype(pos), bci>);
+        CHECK(pos.base() == a + 2);
+        CHECK(!flag);
+        auto e = uc::next(first, last);
+        static_assert(std::same_as<decltype(e), bci>);
+        CHECK(e.base() == a + 4);
+    }
 }
 
 TEST_CASE("reverse_iterator") {
@@ -273,6 +287,21 @@ TEST_CASE("reverse_iterator") {
         uc::reverse_iterator<const int*> cr = r;
         CHECK(cr.base() == a + 3);
         CHECK(*cr == 3);
+    }
+
+    SECTION("advance_while and next with a sentinel of another constness") {
+        int a[]{ 1, 2, 3, 4 };
+        uc::reverse_iterator<int*> first{ a + 4 };
+        uc::reverse_iterator<const int*> last{ a };
+        auto [pos, flag] = uc::advance_while(
+            first, last, [](int i) { return i > 2; }
+        );
+        static_assert(std::same_as<decltype(pos), uc::reverse_iterator<int*>>);
+        CHECK(pos.base() == a + 2);
+        CHECK(!flag);
+        auto e = uc::next(first, last);
+        static_assert(std::same_as<decltype(e), uc::reverse_iterator<int*>>);
+        CHECK(e.base() == a);
     }
 
     SECTION("operator->") {

@@ -44,6 +44,8 @@ Each CPO does three things, in this order:
 2. **If the arguments have a `tag_invoke` customization, it calls that customization**, and checks at compile time that the customization returns the right type: `I` for `uc::next`, `uc::advance_while_result<I>` for `uc::advance_while`. A customization that returns anything else is a hard error.
 3. **Otherwise, it falls back to the default implementation.** The default is not a `tag_invoke` overload, so a customization never competes with it in overload resolution. Whenever a customization is viable, it wins, even if the default would be a better match (for instance, when the customization needs an implicit conversion).
 
+Because the result type must be `I`, a customization should not let its iterator parameter bind through an implicit conversion. Otherwise, a call like `uc::advance_while(reverse_iterator<int*>, reverse_iterator<const int*>, ...)` would pick the customization in `reverse_iterator<const int*>`, return `reverse_iterator<const int*>`, and fail the return type check. The customizations in undercurrent take the iterator as a deduced parameter constrained with `std::same_as`, so such a call falls back to the default implementation instead. The sentinel parameter may still convert, since it does not affect the result type.
+
 ```cpp
 export
 template<typename I>
@@ -123,11 +125,11 @@ See the source code for details on how to customize the CPO. Or, if you have any
 template<...>
 class reverse_iterator {
   ...
-  template<...>
+  template<std::same_as<reverse_iterator> It, ...>
   friend constexpr advance_while_result<reverse_iterator>
   tag_invoke(
       tag_t<uc::advance_while>,
-      reverse_iterator first,
+      It first,
       reverse_iterator last,
       P pred,
       Dir dir

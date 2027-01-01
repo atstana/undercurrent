@@ -3,6 +3,7 @@
 // (See accompanying file LICENSE or copy at https://www.boost.org/LICENSE_1_0.txt)
 
 module;
+#include <concepts>
 #include <functional>
 #include <iterator>
 #include <ranges>
@@ -172,7 +173,10 @@ namespace uc {
             return result;
         }
 
+        // `first` is deduced so that it never binds through an implicit
+        // conversion, which would change the result type.
         template<
+            std::same_as<iterator> It,
             std::sentinel_for<iterator> S,
             indirect_weak_predicate<base_iterator> PP,
             direction_tag Dir
@@ -185,7 +189,7 @@ namespace uc {
         friend constexpr advance_while_result<iterator>
         tag_invoke(
             tag_t<uc::advance_while>,
-            iterator first,
+            It first,
             S last,
             PP pred,
             Dir dir
@@ -243,8 +247,11 @@ namespace uc {
             return lhs.base() == rhs.base();
         }
 
+        // `iter` is deduced so that it never binds through an implicit
+        // conversion, which would change the result type.
+        template<std::same_as<iterator> It>
         friend constexpr iterator
-        tag_invoke(tag_t<uc::next>, iterator iter, sentinel bound) {
+        tag_invoke(tag_t<uc::next>, It iter, sentinel bound) {
             return iterator{
                 parent(iter),
                 uc::next(std::move(iter).base(), std::move(bound).sen_)

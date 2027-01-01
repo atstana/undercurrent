@@ -74,6 +74,22 @@ TEST_CASE("transform_view") {
         CHECK(calls == expected);
     }
 
+    SECTION("advance_while and next with a const sentinel") {
+        // iota_view<int, long> is not a common range, so end() is a sentinel.
+        auto r = sv::iota(0, 4L) | uc::transform([](int i) { return i * 10; });
+        auto first = r.begin();
+        auto last = std::as_const(r).end();
+        auto [pos, flag] = uc::advance_while(
+            first, last, [](int i) { return i < 20; }
+        );
+        static_assert(std::same_as<decltype(pos), decltype(first)>);
+        CHECK(*pos == 20);
+        CHECK(!flag);
+        auto e = uc::next(first, last);
+        static_assert(std::same_as<decltype(e), decltype(first)>);
+        CHECK(e == last);
+    }
+
     SECTION("a move-only function object makes the view move-only") {
         std::vector<int> v{ 1, 2, 3 };
         auto r = v | uc::transform(
@@ -85,6 +101,24 @@ TEST_CASE("transform_view") {
         uc::for_each(r.begin(), r.end(), [&](int i) { sum += i; });
         CHECK(sum == 9);
     }
+}
+
+TEST_CASE("take_while_view advance_while and next with a const sentinel") {
+    // owning_view<vector> is not a simple view, so begin() returns
+    // vector::iterator while the const end() wraps vector::const_iterator.
+    auto r = std::vector<int>{ 1, 2, 3, 4 }
+        | uc::take_while([](int i) { return i < 4; });
+    auto first = r.begin();
+    auto last = std::as_const(r).end();
+    auto [pos, flag] = uc::advance_while(
+        first, last, [](int i) { return i < 2; }
+    );
+    static_assert(std::same_as<decltype(pos), decltype(first)>);
+    CHECK(*pos == 2);
+    CHECK(!flag);
+    auto e = uc::next(first, last);
+    static_assert(std::same_as<decltype(e), decltype(first)>);
+    CHECK(*e == 4);
 }
 
 TEST_CASE("rvalue-reference elements are forwarded through composed predicates") {

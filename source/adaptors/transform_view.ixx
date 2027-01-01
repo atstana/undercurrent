@@ -275,7 +275,10 @@ namespace uc {
             return std::invoke(cur.fun(), uc::dec_and_read(cur.current_));
         }
 
+        // `first` is deduced so that it never binds through an implicit
+        // conversion from iterator<!B>, which would change the result type.
         template<
+            std::same_as<iterator> It,
             std::sentinel_for<iterator> S,
             indirect_weak_predicate<iterator> P,
             direction_tag Dir
@@ -288,7 +291,7 @@ namespace uc {
         friend constexpr advance_while_result<iterator>
         tag_invoke(
             tag_t<uc::advance_while>,
-            iterator first,
+            It first,
             S last,
             P pred,
             Dir dir
@@ -363,8 +366,11 @@ namespace uc {
             return lhs.sen_ - rhs.base();
         }
 
+        // `iter` is deduced so that it never binds through an implicit
+        // conversion from iterator<!B>, which would change the result type.
+        template<std::same_as<iterator<B>> It>
         friend constexpr iterator<B>
-        tag_invoke(tag_t<uc::next>, iterator<B> iter, sentinel bound) {
+        tag_invoke(tag_t<uc::next>, It iter, sentinel bound) {
             return iterator<B>{
                 parent(iter),
                 uc::next(std::move(iter).base(), std::move(bound).sen_)

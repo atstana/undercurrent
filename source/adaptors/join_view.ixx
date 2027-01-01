@@ -299,7 +299,10 @@ namespace uc {
             );
         }
 
+        // `first` is deduced so that it never binds through an implicit
+        // conversion from iterator<!B>, which would change the result type.
         template<
+            std::same_as<iterator> It,
             indirect_weak_predicate<inner_iterator> P,
             direction_tag Dir
         >
@@ -311,7 +314,7 @@ namespace uc {
         friend constexpr advance_while_result<iterator>
         tag_invoke(
             tag_t<uc::advance_while>,
-            iterator first,
+            It first,
             iterator last,
             P pred,
             Dir dir
@@ -468,11 +471,17 @@ namespace uc {
             return outer(lhs) == rhs.sen_;
         }
 
-        template<indirect_weak_predicate<inner_iterator> P>
+        // `first` / `iter` are deduced so that they never bind through an
+        // implicit conversion from iterator<!B>, which would change the
+        // result type.
+        template<
+            std::same_as<iterator<B>> It,
+            indirect_weak_predicate<inner_iterator> P
+        >
         friend constexpr advance_while_result<iterator<B>>
         tag_invoke(
             tag_t<uc::advance_while>,
-            iterator<B> first,
+            It first,
             sentinel last,
             P pred,
             forward_tag tag
@@ -534,8 +543,9 @@ namespace uc {
             return { std::move(first), true };
         }
 
+        template<std::same_as<iterator<B>> It>
         friend constexpr iterator<B>
-        tag_invoke(tag_t<uc::next>, iterator<B> iter, sentinel bound) {
+        tag_invoke(tag_t<uc::next>, It iter, sentinel bound) {
             outer(iter) = uc::next(std::move(outer(iter)), std::move(bound).sen_);
             if constexpr (std::is_reference_v<inner_range>) {
                 inner(iter) = inner_iterator{};
