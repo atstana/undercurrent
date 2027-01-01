@@ -380,7 +380,7 @@ include(FetchContent)
 FetchContent_Declare(
     undercurrent
     GIT_REPOSITORY https://github.com/atstana/undercurrent.git
-    GIT_TAG main
+    GIT_TAG v0.2.0
 )
 FetchContent_MakeAvailable(undercurrent)
 
